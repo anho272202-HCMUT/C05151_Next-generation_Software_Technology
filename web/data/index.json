@@ -102,5 +102,37 @@
   "llm_calls": 13,
   "tokens": 31490,
   "events": 123
+ },
+ {
+  "run_id": "lightman-et-al-process-reward-models-iclr-2024-s1-ca89cb",
+  "paper": "lightman-et-al-process-reward-models-iclr-2024",
+  "mode": "full",
+  "title": "Let’s Verify Step by Step",
+  "seed": 1,
+  "accepted": 5,
+  "rounds": 2,
+  "latency_s": 428.27,
+  "llm_calls": 13,
+  "tokens": 46012,
+  "events": 112,
+  "paper_score": 5.0,
+  "domain": "llm_training",
+  "model": "gpt-oss:20b"
+ },
+ {
+  "run_id": "pan-et-al-swe-gym-2024-s1-8e3f22",
+  "paper": "pan-et-al-swe-gym-2024",
+  "mode": "full",
+  "title": "Training Software Engineering Agents and Verifiers with SWE-Gym",
+  "seed": 1,
+  "accepted": 4,
+  "rounds": 2,
+  "latency_s": 458.34,
+  "llm_calls": 13,
+  "tokens": 61179,
+  "events": 110,
+  "paper_score": 6.0,
+  "domain": "agent_benchmark",
+  "model": "gpt-oss:20b"
  }
 ]
