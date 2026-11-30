@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import operator
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, TypedDict
@@ -22,6 +23,8 @@ from .memory import EvidenceWindow
 MAX_LLM_ATTEMPTS = 3
 MIN_WEAKNESS_WORDS = 8
 SEVERITY_RANK = {"high": 3, "medium": 2, "low": 1}
+META_RETRY_NOTE = ("\nYour previous answer had no usable overall score. \"overall\" must be a single number "
+                   "from 1 to 10 at the top level of the JSON object.")
 RESPONSE_SEARCH_K = 4  # chunks searched per weakness for passages where the authors discuss it
 RESPONSE_MAX_SENTENCES = 12
 GRAPH_AXES = {"fairness", "generalizability", "data_reliability", "reproducibility"}
@@ -242,6 +245,13 @@ async def meta_review(state: ReviewState, ctx: RunContext) -> ReviewState:
         state["card"], state["first_pages"][:ctx.settings.first_pages_chars], critiques, ctx.settings.use_l3),
         max_tokens=1200, temperature=ctx.settings.judge_temperature)
     assessment = _clean_assessment(raw)
+    if not assessment:  # valid JSON but no usable overall score: say why, then ask once more
+        ctx.trace.emit("llm_error", "meta_reviewer", error="no usable overall score; keys: "
+                       + ", ".join(sorted(raw))[:150] + " | " + json.dumps(raw, ensure_ascii=False)[:300])
+        raw = await ctx.ask("meta_reviewer", "meta_reviewer", prompts.meta_reviewer_user(
+            state["card"], state["first_pages"][:ctx.settings.first_pages_chars], critiques, ctx.settings.use_l3)
+            + META_RETRY_NOTE, max_tokens=1200, temperature=ctx.settings.judge_temperature)
+        assessment = _clean_assessment(raw)
     ctx.trace.emit("node_end", "meta_reviewer", overall=assessment.get("overall"),
                    dimensions=assessment.get("dimensions"))
     return {"assessment": assessment}
@@ -436,15 +446,30 @@ def _as_float(value: Any, default: float) -> float:
         return default
 
 
-def _clean_assessment(raw: dict) -> dict:
-    """Keep only well-formed scores in 1-10; an empty or malformed answer gives an empty assessment."""
-    def score(value: Any) -> float | None:
-        v = _as_float(value, -1.0)
-        return round(v, 1) if 1.0 <= v <= 10.0 else None
+def _score(value: Any) -> float | None:
+    """A 1-10 score from a number, a numeric string ("6", "6/10", "6 - marginally above") or {"score": 6}."""
+    if isinstance(value, dict):
+        value = value.get("score", value.get("value"))
+    if isinstance(value, str):
+        m = re.match(r"\s*(\d+(?:\.\d+)?)", value)
+        value = m.group(1) if m else None
+    v = _as_float(value, -1.0)
+    return round(v, 1) if 1.0 <= v <= 10.0 else None
 
-    dims = raw.get("dimensions") if isinstance(raw.get("dimensions"), dict) else {}
-    dimensions = {d: s for d in prompts.META_DIMENSIONS if (s := score(dims.get(d))) is not None}
-    overall = score(raw.get("overall"))
+
+def _clean_assessment(raw: dict) -> dict:
+    """Keep only well-formed scores in 1-10; an answer without a usable overall score gives an empty assessment.
+
+    Local models sometimes nest the answer ({"assessment": {...}}), rename keys (overall_score, scores) or write
+    "6/10"; those forms are accepted, anything else is rejected rather than guessed.
+    """
+    if isinstance(raw.get("assessment"), dict) and "overall" not in raw:
+        raw = {**raw, **raw["assessment"]}
+    dims = next((raw[k] for k in ("dimensions", "scores", "dimension_scores") if isinstance(raw.get(k), dict)), {})
+    dimensions = {d: s for d in prompts.META_DIMENSIONS
+                  if (s := _score(dims.get(d, raw.get(d)))) is not None}
+    overall = next((s for k in ("overall", "overall_score", "score", "rating")
+                    if (s := _score(raw.get(k))) is not None), None)
     if overall is None:
         return {}
     strengths = [str(x)[:200] for x in raw.get("strengths", []) if isinstance(x, str)][:4] \

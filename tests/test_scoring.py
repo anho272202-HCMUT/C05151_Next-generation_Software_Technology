@@ -213,3 +213,34 @@ def test_meta_review_checks_accepted_weaknesses_against_the_paper(tmp_path):
 def test_meta_reviewer_may_search_the_paper():
     from critic_agent.permissions import TOOL_POLICY
     assert "meta_reviewer" in TOOL_POLICY["search_paper"].agents
+
+
+def test_clean_assessment_accepts_common_local_model_variants():
+    assert _clean_assessment({"overall": "6/10"})["overall"] == 6.0
+    assert _clean_assessment({"overall_score": 7, "scores": {"soundness": "8 - solid"}})["dimensions"] == {"soundness": 8.0}
+    assert _clean_assessment({"assessment": {"overall": {"score": 5}}})["overall"] == 5.0
+    assert _clean_assessment({"overall": "accept"}) == {}  # no number: rejected, not guessed
+
+
+class _EmptyFirstLLM(MockLLM):
+    def __init__(self, tracker):
+        super().__init__(tracker)
+        self.meta_calls = 0
+
+    async def complete(self, system, user, *, agent, **kw):
+        if agent == "meta_reviewer" and "paper_context" not in user:
+            self.meta_calls += 1
+            if self.meta_calls == 1:
+                from critic_agent.llm import LLMResponse
+                return LLMResponse('{"verdict": "weak accept"}', 1, 1, 0.0)
+        return await super().complete(system, user, agent=agent, **kw)
+
+
+def test_meta_review_asks_again_when_the_score_is_unusable(tmp_path):
+    tracker = CostTracker()
+    llm = _EmptyFirstLLM(tracker)
+    trace = Trace("t")
+    ctx = RunContext(Settings(llm_provider="mock", runs_dir=tmp_path), llm, None, tracker, trace, seed=1)
+    out = asyncio.run(meta_review({"card": {"title": "T"}, "first_pages": "We propose X.", "best": {}}, ctx))
+    assert llm.meta_calls == 2 and out["assessment"]["overall"] == 7.0
+    assert any(e["type"] == "llm_error" and "verdict" in e["error"] for e in trace.events)
