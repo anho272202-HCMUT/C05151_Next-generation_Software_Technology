@@ -23,6 +23,7 @@ from .memory import EvidenceWindow
 MAX_LLM_ATTEMPTS = 3
 MIN_WEAKNESS_WORDS = 8
 SEVERITY_RANK = {"high": 3, "medium": 2, "low": 1}
+META_MAX_TOKENS = 2000  # strengths + justification are long; a cut-off answer loses the score
 META_RETRY_NOTE = ("\nYour previous answer had no usable overall score. \"overall\" must be a single number "
                    "from 1 to 10 at the top level of the JSON object.")
 RESPONSE_SEARCH_K = 4  # chunks searched per weakness for passages where the authors discuss it
@@ -243,14 +244,14 @@ async def meta_review(state: ReviewState, ctx: RunContext) -> ReviewState:
     await _author_response(state, ctx, [c for c in critiques if c.get("accepted")])
     raw = await ctx.ask("meta_reviewer", "meta_reviewer", prompts.meta_reviewer_user(
         state["card"], state["first_pages"][:ctx.settings.first_pages_chars], critiques, ctx.settings.use_l3),
-        max_tokens=1200, temperature=ctx.settings.judge_temperature)
+        max_tokens=META_MAX_TOKENS, temperature=ctx.settings.judge_temperature)
     assessment = _clean_assessment(raw)
     if not assessment:  # valid JSON but no usable overall score: say why, then ask once more
         ctx.trace.emit("llm_error", "meta_reviewer", error="no usable overall score; keys: "
                        + ", ".join(sorted(raw))[:150] + " | " + json.dumps(raw, ensure_ascii=False)[:300])
         raw = await ctx.ask("meta_reviewer", "meta_reviewer", prompts.meta_reviewer_user(
             state["card"], state["first_pages"][:ctx.settings.first_pages_chars], critiques, ctx.settings.use_l3)
-            + META_RETRY_NOTE, max_tokens=1200, temperature=ctx.settings.judge_temperature)
+            + META_RETRY_NOTE, max_tokens=META_MAX_TOKENS, temperature=ctx.settings.judge_temperature)
         assessment = _clean_assessment(raw)
     ctx.trace.emit("node_end", "meta_reviewer", overall=assessment.get("overall"),
                    dimensions=assessment.get("dimensions"))
