@@ -66,6 +66,66 @@
       "arxiv": "2402.03300v3",
       "venue": "2024",
       "reference_score": null
+    },
+    {
+      "file": "11_SWE-bench_ICLR2024.pdf",
+      "arxiv": "2310.06770v3",
+      "venue": "ICLR 2024",
+      "reference_score": null
+    },
+    {
+      "file": "12_OpenHands_ICLR2025.pdf",
+      "arxiv": "2407.16741v3",
+      "venue": "ICLR 2025",
+      "reference_score": null
+    },
+    {
+      "file": "13_ReAct_ICLR2023.pdf",
+      "arxiv": "2210.03629v3",
+      "venue": "ICLR 2023",
+      "reference_score": null
+    },
+    {
+      "file": "14_Toolformer_NeurIPS2023.pdf",
+      "arxiv": "2302.04761v1",
+      "venue": "NeurIPS 2023",
+      "reference_score": null
+    },
+    {
+      "file": "15_ToolLLM_ICLR2024.pdf",
+      "arxiv": "2307.16789v2",
+      "venue": "ICLR 2024",
+      "reference_score": null
+    },
+    {
+      "file": "16_DPO_NeurIPS2023.pdf",
+      "arxiv": "2305.18290v3",
+      "venue": "NeurIPS 2023",
+      "reference_score": null
+    },
+    {
+      "file": "17_LIMA_NeurIPS2023.pdf",
+      "arxiv": "2305.11206v1",
+      "venue": "NeurIPS 2023",
+      "reference_score": null
+    },
+    {
+      "file": "18_TreeOfThoughts_NeurIPS2023.pdf",
+      "arxiv": "2305.10601v2",
+      "venue": "NeurIPS 2023",
+      "reference_score": null
+    },
+    {
+      "file": "19_SelfRefine_NeurIPS2023.pdf",
+      "arxiv": "2303.17651v2",
+      "venue": "NeurIPS 2023",
+      "reference_score": null
+    },
+    {
+      "file": "20_LiveCodeBench_ICLR2025.pdf",
+      "arxiv": "2403.07974v2",
+      "venue": "ICLR 2025",
+      "reference_score": null
     }
   ]
 }
