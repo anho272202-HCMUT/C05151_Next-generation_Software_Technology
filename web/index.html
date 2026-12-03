@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Critic-Agent Explorer</title>
   <meta name="description" content="Demo trực quan hệ thống multi-agent Critic-Agent phản biện bài báo khoa học (CO5151, HCMUT).">
-  <link rel="stylesheet" href="assets/style.css?v=9">
+  <link rel="stylesheet" href="assets/style.css?v=10">
 </head>
 <body>
 <header class="topbar">
@@ -147,14 +147,41 @@ uv run critic-agent serve                          # mở http://localhost:8000 
   <!-- ============================== GRAPH -->
   <section id="graph" class="tab">
     <h2>Đồ thị tri thức: các bài báo liên hệ với nhau thế nào</h2>
-    <p class="muted">Đồ thị được dựng tự động từ 8 PDF (<code>graph_builder.py</code>): <b>CITES</b> lấy từ danh sách tham khảo,
-      <b>USES_BENCHMARK</b> từ số lần nhắc tên benchmark, <b>COMPARES_WITH</b> từ các câu so sánh. Riêng <b>CONTRADICTS</b> do nhóm xác nhận thủ công.
-      Bấm vào một bài để xem venue và hồ sơ nguồn trích dẫn (ý “kiểm duyệt dẫn chứng”).</p>
+    <p class="muted">Đây <b>không phải LangGraph</b>. LangGraph điều phối các agent (tab Kiến trúc); còn đây là <b>knowledge graph</b>, một bảng tra cứu
+      về quan hệ giữa các bài báo, dựng sẵn từ <span id="g-count"></span> (<code>graph_builder.py</code>, lưu bằng NetworkX).</p>
+
+    <div class="cards three g-why">
+      <div class="card"><span class="g-step">1</span><b>Dựng sẵn, không cần LLM</b><p>Đọc PDF của từng bài: danh sách tài liệu tham khảo, số lần nhắc tên benchmark,
+        các câu có so sánh với hệ thống khác. Mỗi quan hệ tìm được thành một cạnh.</p></div>
+      <div class="card"><span class="g-step">2</span><b>Orchestrator tra cứu</b><p>Khi chấm một bài, Orchestrator gọi MCP tool <code>graph_query</code> (chỉ đọc) để lấy
+        tối đa 20 bài/benchmark liên quan. Cạnh mâu thuẫn (CONTRADICTS) luôn được xếp trước.</p></div>
+      <div class="card"><span class="g-step">3</span><b>Critic dùng làm ngữ cảnh</b><p>Kết quả được chép vào prompt của 5 critic, mục <code>RELATED PAPERS</code>.
+        Ví dụ: biết bài B đã phản bác bài này, hoặc bài này chưa so với hệ thống C cùng benchmark, critic sẽ hỏi đúng chỗ.</p></div>
+    </div>
+
+    <div class="panel g-sim">
+      <div class="panel-title">Mô phỏng: Orchestrator tra đồ thị cho một bài</div>
+      <div class="controls">
+        <label>Bài báo <select id="g-paper"></select></label>
+        <button id="g-play" class="btn primary">▶ Mô phỏng</button>
+        <button id="g-prev" class="btn" title="Bước trước">◀</button>
+        <button id="g-next" class="btn" title="Bước sau">▶|</button>
+        <button id="g-reset" class="btn" title="Xem toàn bộ đồ thị">Toàn bộ đồ thị</button>
+        <span id="g-step-label" class="muted"></span>
+      </div>
+      <div id="g-narration" class="narration">Chọn một bài rồi bấm <b>▶ Mô phỏng</b>: đồ thị sẽ lần lượt sáng lên từng loại quan hệ mà Orchestrator nhận được,
+        và cuối cùng hiện đúng đoạn văn bản được gửi cho các critic. Bạn cũng có thể bấm thẳng vào một node.</div>
+    </div>
+
     <div class="filters" id="graph-filters"></div>
     <div class="arch-layout">
-      <div class="panel"><div id="cy"></div></div>
-      <aside id="graph-info" class="panel info"><p class="muted">Chọn một node.</p></aside>
+      <div class="panel"><div id="cy"></div><div class="muted small">Kéo để di chuyển, cuộn để phóng to. Node tím = bài báo (càng to càng nhiều liên kết), hình thoi xanh = benchmark.</div></div>
+      <aside id="graph-info" class="panel info"><p class="muted">Bấm vào một node để xem chi tiết.</p></aside>
     </div>
+    <div id="g-prompt" class="panel hidden"></div>
+
+    <h3>Ý nghĩa từng loại cạnh</h3>
+    <div id="g-legend" class="cards three"></div>
   </section>
 
   <!-- ============================== RESULTS -->
@@ -234,6 +261,6 @@ uv run critic-agent serve                          # mở http://localhost:8000 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.30.2/cytoscape.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script src="assets/architecture.js?v=9"></script>
-<script src="assets/app.js?v=9"></script>
+<script src="assets/app.js?v=10"></script>
 </body>
 </html>

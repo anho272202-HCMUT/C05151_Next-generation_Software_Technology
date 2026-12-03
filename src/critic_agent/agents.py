@@ -136,7 +136,8 @@ async def orchestrate(state: ReviewState, ctx: RunContext) -> ReviewState:
         graph_facts = await _graph_facts(ctx, Path(state["paper_path"]).stem)
         if not graph_facts:  # not in the corpus graph under its file name: try the title
             graph_facts = await _graph_facts(ctx, state["card"].get("title") or state.get("title", ""))
-    ctx.trace.emit("node_end", "orchestrator", plan=plan, graph_lookup=bool(graph_facts), lessons=len(lessons))
+    ctx.trace.emit("node_end", "orchestrator", plan=plan, graph_lookup=bool(graph_facts), lessons=len(lessons),
+                   graph_facts=graph_facts[:2500])
     return {"plan": plan, "graph_facts": graph_facts, "lessons": lessons, "round": 0, "pending": list(AXES),
             "best": {}, "feedback": {}}
 

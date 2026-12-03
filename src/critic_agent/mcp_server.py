@@ -24,7 +24,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp_types import ToolAnnotations
 
 from .config import load_settings
-from .graph_store import MAX_NODES, JsonGraphStore
+from .graph_store import MAX_NODES, JsonGraphStore, graph_file
 from .guardrail import clean_paper
 from .pdf_parser import parse_pdf, split_sentences
 from .permissions import check_token
@@ -135,7 +135,7 @@ def get_sentences(paper_id: str, ids: list[str]) -> str:
 @server.tool(annotations=READ_ONLY)
 def graph_query(paper: str, relation: str | None = None) -> str:
     """Neighbours of a paper in the paper graph (CITES, CONTRADICTS, USES_BENCHMARK, ...), capped at 20."""
-    store = JsonGraphStore(settings.graph_path)
+    store = JsonGraphStore(graph_file(settings.graph_path))
     node = store.resolve(paper)
     if node is None:
         return json.dumps({"node": None, "info": None, "neighbors": []})

@@ -83,3 +83,24 @@ def test_graph_builder_on_corpus(tmp_path, monkeypatch):
     assert ("metagpt", "bench:humaneval", "USES_BENCHMARK") in edges
     assert ("agentless", "swe-agent", "CONTRADICTS") in edges  # curated, human-verified
     assert g.nodes["metagpt"]["venue"] == "ICLR 2024"
+    if "dpo" in g:  # calibration papers present: they join the same graph
+        assert ("swe-bench", "bench:swe-bench", "INTRODUCES") in edges
+        assert ("swe-bench", "bench:swe-bench", "USES_BENCHMARK") not in edges
+        assert "11_SWE-bench_ICLR2024" in g.nodes["swe-bench"]["aliases"]  # same arXiv id: one node, not two
+
+
+def test_comparison_names_are_whole_words():
+    from critic_agent.graph_builder import _comparison_sentences
+
+    body = "Our preliminary results outperform the total baseline. We compared with LIMA and ToT here."
+    assert _comparison_sentences(body, ["LIMA"]) == ["We compared with LIMA and ToT here."]
+    assert _comparison_sentences("A preliminary comparison is better.", ["LIMA", "ToT"]) == []
+
+
+def test_graph_file_falls_back_to_published_copy(tmp_path):
+    from critic_agent.graph_store import PUBLISHED_GRAPH, graph_file
+
+    built = tmp_path / "paper_graph.json"
+    assert graph_file(built) == PUBLISHED_GRAPH
+    built.write_text("{}")
+    assert graph_file(built) == built

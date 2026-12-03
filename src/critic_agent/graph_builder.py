@@ -1,11 +1,16 @@
 """Build the paper knowledge graph automatically from the corpus PDFs.
 
+Corpus: the 8 coding-agent papers of eval/papers.json (in PAPERS_DIR) plus the scored papers of eval/calibration.json
+(in data/calibration; a calibration paper with the same arXiv id as a corpus paper becomes an alias of it).
+Missing PDFs are skipped.
+
 uv run python -m critic_agent.graph_builder            # deterministic edges only
 uv run python -m critic_agent.graph_builder --propose  # + LLM-proposed CONTRADICTS edges (marked unverified)
 
 Edges:
 - CITES          A's reference list contains B's title (deterministic)
 - USES_BENCHMARK benchmark name appears >= 3 times in A's body (deterministic)
+- INTRODUCES     A is the paper that proposed the benchmark (BENCH_OWNERS); replaces USES_BENCHMARK for A
 - COMPARES_WITH  B's system name appears in A's body in comparison sentences (deterministic, evidence kept)
 - CONTRADICTS    either human-verified (eval/graph_curated.json, `curator: group`) or proposed by the LLM from
                  A's abstract and comparison sentences about B (`verified: false`, never presented as fact)
@@ -29,6 +34,8 @@ from .llm import build_llm, parse_json
 from .references import classify, reference_profile, reference_text, split_entries
 
 MANIFEST = PROJECT_ROOT / "eval" / "papers.json"
+CALIBRATION = PROJECT_ROOT / "eval" / "calibration.json"
+CALIBRATION_DIR = PROJECT_ROOT / "data" / "calibration"  # PDFs of eval/calibration.json (scripts/fetch_papers.py)
 CURATED = PROJECT_ROOT / "eval" / "graph_curated.json"
 SYSTEM_NAMES = {  # how each corpus paper's system is referred to in other papers
     "swe-agent": ["SWE-agent", "SWE-Agent"], "autocoderover": ["AutoCodeRover"], "agentless": ["Agentless", "AGENTLESS"],
@@ -41,7 +48,17 @@ BENCHMARKS = {
     "bench:alfworld": r"ALFWorld", "bench:hotpotqa": r"HotPotQA|HotpotQA", "bench:webshop": r"WebShop",
     "bench:m3tooleval": r"M3ToolEval", "bench:softwaredev": r"SoftwareDev", "bench:srdd": r"\bSRDD\b",
     "bench:defects4j": r"Defects4J", "bench:api-bank": r"API-Bank",
+    "bench:agentbench": r"AgentBench", "bench:gaia": r"\bGAIA\b", "bench:webarena": r"WebArena",
+    "bench:tau-bench": r"τ-[Bb]ench|\btau-bench", "bench:mt-bench": r"MT-?Bench", "bench:chatbot-arena": r"Chatbot Arena",
+    "bench:livecodebench": r"LiveCodeBench", "bench:toolbench": r"ToolBench", "bench:prm800k": r"PRM800K",
+    "bench:gsm8k": r"GSM-?8[Kk]", "bench:math": r"\bMATH\b(?!-)", "bench:mmlu": r"\bMMLU\b", "bench:aime": r"\bAIME\b",
+    "bench:codeforces": r"Codeforces", "bench:alpacaeval": r"AlpacaEval", "bench:mind2web": r"Mind2Web",
+    "bench:game-of-24": r"Game of 24",
 }
+BENCH_OWNERS = {"bench:swe-bench": "swe-bench", "bench:agentbench": "agentbench", "bench:gaia": "gaia",
+                "bench:webarena": "webarena", "bench:tau-bench": "tau-bench", "bench:mt-bench": "llm-as-a-judge",
+                "bench:chatbot-arena": "llm-as-a-judge", "bench:livecodebench": "livecodebench",
+                "bench:toolbench": "toolllm", "bench:prm800k": "prm"}
 COMPARISON = re.compile(r"outperform|compared|comparison|baseline|than|versus|\bvs\.?|surpass|better|worse|"
                         r"resolv|\d+(?:\.\d+)?\s?%",
                         re.IGNORECASE)
@@ -71,6 +88,11 @@ def _venue(doc: pymupdf.Document) -> str:
     return f"{m.group(1)} {year}"
 
 
+def _manifest_venue(venue: str | None) -> str | None:
+    """A manifest venue such as "ICLR 2024"; a bare year (an arXiv-only paper) is not a venue."""
+    return venue if venue and re.search(r"[A-Za-z]", venue) else None
+
+
 def _abstract(body: str) -> str:
     m = re.search(r"Abstract|ABSTRACT", body)
     start = m.end() if m else 0
@@ -81,35 +103,62 @@ def _norm(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
 
 
+def load_corpus() -> list[dict]:
+    """[{id, file, title, arxiv, systems, venue?, aliases}] for both manifests, deduplicated by arXiv id."""
+    corpus = [{"id": Path(p["file"]).stem, "file": p["file"], "title": p["title"], "arxiv": p["arxiv"],
+               "systems": SYSTEM_NAMES.get(Path(p["file"]).stem, []), "aliases": []}
+              for p in json.loads(MANIFEST.read_text())["papers"]]
+    by_arxiv = {p["arxiv"].split("v")[0]: p for p in corpus}
+    if CALIBRATION.exists():
+        for p in json.loads(CALIBRATION.read_text(encoding="utf-8"))["papers"]:
+            if not p.get("graph_id"):
+                continue
+            same = by_arxiv.get(p["arxiv"].split("v")[0])
+            if same:  # already in the corpus: lookups by the calibration file name still find it
+                same["aliases"].append(Path(p["file"]).stem)
+                continue
+            corpus.append({"id": p["graph_id"], "file": p["file"], "title": p["title"], "arxiv": p["arxiv"],
+                           "systems": p.get("systems", []), "venue": p.get("venue"),
+                           "aliases": [Path(p["file"]).stem]})
+    return corpus
+
+
+def _label(paper: dict) -> str:
+    return paper["systems"][0] if paper["systems"] else paper["title"].split(":")[0][:28]
+
+
 def build(propose: bool = False) -> nx.MultiDiGraph:
     settings = load_settings()
-    corpus = json.loads(MANIFEST.read_text())["papers"]
+    corpus = [{**p, "path": d / p["file"]} for p in load_corpus() for d in (settings.papers_dir, CALIBRATION_DIR)
+              if (d / p["file"]).exists()]
+    corpus = list({p["id"]: p for p in corpus}.values())
     g = nx.MultiDiGraph()
     docs, bodies, refs_text = {}, {}, {}
     for p in corpus:
-        pid = Path(p["file"]).stem
-        doc = pymupdf.open(settings.papers_dir / p["file"])
+        pid = p["id"]
+        doc = pymupdf.open(p["path"])
         docs[pid], bodies[pid] = doc, _body_text(doc)
         refs_text[pid] = reference_text(doc)
         refs = [classify(e) for e in split_entries(refs_text[pid])]
         year = 2000 + int(p["arxiv"][:2])
-        g.add_node(pid, type="paper", title=p["title"], aliases=SYSTEM_NAMES.get(pid, []), year=year,
-                   venue=_venue(doc), arxiv=p["arxiv"], ref_profile=reference_profile(refs),
+        g.add_node(pid, type="paper", title=p["title"], label=_label(p), aliases=p["systems"] + p["aliases"],
+                   year=year, venue=_manifest_venue(p.get("venue")) or _venue(doc), arxiv=p["arxiv"], ref_profile=reference_profile(refs),
                    abstract=_abstract(bodies[pid]))
     for pid, body in bodies.items():
         for bench, pattern in BENCHMARKS.items():
             n = len(re.findall(pattern, body))
-            if n >= MIN_BENCH_MENTIONS:
+            owner = BENCH_OWNERS.get(bench) == pid
+            if n >= MIN_BENCH_MENTIONS or (owner and n):
                 g.add_node(bench, type="benchmark", title=bench.split(":", 1)[1])
-                g.add_edge(pid, bench, type="USES_BENCHMARK", note=f"{n} mentions")
+                g.add_edge(pid, bench, type="INTRODUCES" if owner else "USES_BENCHMARK", note=f"{n} mentions")
         for other in corpus:
-            oid = Path(other["file"]).stem
+            oid = other["id"]
             if oid == pid:
                 continue
             title_key = _norm(other["title"].split(":")[-1])[:45]
             if title_key and title_key in _norm(refs_text[pid]):
                 g.add_edge(pid, oid, type="CITES")
-            evidence = _comparison_sentences(body, SYSTEM_NAMES.get(oid, []))
+            evidence = _comparison_sentences(body, other["systems"])
             if evidence:
                 g.add_edge(pid, oid, type="COMPARES_WITH", note=f"{len(evidence)} comparison sentences",
                            evidence=evidence[:3])
@@ -127,7 +176,8 @@ def build(propose: bool = False) -> nx.MultiDiGraph:
 def _comparison_sentences(body: str, names: list[str]) -> list[str]:
     if not names:
         return []
-    pattern = re.compile("|".join(re.escape(n) for n in names), re.IGNORECASE)
+    # Case-sensitive whole words: short names such as LIMA or ToT must not match "preliminary" or "total".
+    pattern = re.compile(r"(?<![\w-])(?:" + "|".join(re.escape(n) for n in names) + r")(?![\w-])")
     sentences = [s for s in re.split(r"(?<=[.!?])\s+", body) if pattern.search(s) and COMPARISON.search(s)]
     # Prefer prose arguments over table rows (tables are mostly digits and percent signs).
     sentences.sort(key=lambda s: sum(ch.isdigit() for ch in s) / max(len(s), 1))
@@ -170,7 +220,7 @@ def main() -> None:
     print(f"nodes={g.number_of_nodes()} edges={g.number_of_edges()} by_type={types}")
     for n, d in g.nodes(data=True):
         if d["type"] == "paper":
-            print(f"  {n:14} {d['venue']:15} refs={d['ref_profile']['total']:3} "
+            print(f"  {n:22} {d['venue']:15} refs={d['ref_profile']['total']:3} "
                   f"peer-reviewed={d['ref_profile']['peer_reviewed_share']:.0%}")
 
 

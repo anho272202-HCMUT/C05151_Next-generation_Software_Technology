@@ -1,128 +1,220 @@
 {
-  "_doc": "Reference scores for scripts/calibrate.py. reference_score = mean reviewer rating on OpenReview (1-10) where the paper has one; null otherwise. Fill these from the OpenReview pages, do not guess. Add weaker papers too (e.g. rejected ICLR submissions with their ratings): a calibration set of only strong papers cannot tell a good scorer from one that gives 8 to everything. arxiv = the arXiv version of each paper (scripts/fetch_papers.py downloads it; the version matches the group's copy where that copy carries an arXiv stamp, otherwise the latest version).",
+  "_doc": "Reference scores for scripts/calibrate.py. reference_score = mean reviewer rating on OpenReview (1-10) where the paper has one; null otherwise. Fill these from the OpenReview pages, do not guess. Add weaker papers too (e.g. rejected ICLR submissions with their ratings): a calibration set of only strong papers cannot tell a good scorer from one that gives 8 to everything. arxiv = the arXiv version of each paper (scripts/fetch_papers.py downloads it; the version matches the group's copy where that copy carries an arXiv stamp, otherwise the latest version). title, graph_id and systems (how other papers name the paper's method; empty for benchmark papers, whose benchmark is listed in graph_builder.BENCHMARKS) feed the knowledge graph (graph_builder.py).",
   "papers": [
     {
       "file": "01_ AgentBench_ICLR2024.pdf",
+      "title": "AgentBench: Evaluating LLMs as Agents",
+      "graph_id": "agentbench",
+      "systems": [],
       "arxiv": "2308.03688v3",
       "venue": "ICLR 2024",
       "reference_score": null
     },
     {
       "file": "02_ GAIA_ICLR2024.pdf",
+      "title": "GAIA: a benchmark for General AI Assistants",
+      "graph_id": "gaia",
+      "systems": [],
       "arxiv": "2311.12983v1",
       "venue": "ICLR 2024",
       "reference_score": null
     },
     {
       "file": "03_ WebArena_ICLR2024.pdf",
+      "title": "WebArena: A Realistic Web Environment for Building Autonomous Agents",
+      "graph_id": "webarena",
+      "systems": [],
       "arxiv": "2307.13854v4",
       "venue": "ICLR 2024",
       "reference_score": null
     },
     {
       "file": "04_tbench_2024.pdf",
+      "title": "τ-bench: A Benchmark for Tool-Agent-User Interaction in Real-World Domains",
+      "graph_id": "tau-bench",
+      "systems": [],
       "arxiv": "2406.12045v1",
       "venue": "2024",
       "reference_score": null
     },
     {
       "file": "05_AIAgentsThatMatter_2024.pdf",
+      "title": "AI Agents That Matter",
+      "graph_id": "ai-agents-that-matter",
+      "systems": [],
       "arxiv": "2407.01502v1",
       "venue": "2024",
       "reference_score": null
     },
     {
       "file": "06_JudgingLLMasaJudge_NeurIPS2023.pdf",
+      "title": "Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena",
+      "graph_id": "llm-as-a-judge",
+      "systems": [],
       "arxiv": "2306.05685v4",
       "venue": "NeurIPS 2023",
       "reference_score": null
     },
     {
       "file": "DeepSeek-AI — DeepSeek-R1 (2025).pdf",
+      "title": "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning",
+      "graph_id": "deepseek-r1",
+      "systems": [
+        "DeepSeek-R1"
+      ],
       "arxiv": "2501.12948",
       "venue": "2025",
       "reference_score": null
     },
     {
       "file": "Lightman et al. — Process reward models (ICLR 2024).pdf",
+      "title": "Let's Verify Step by Step",
+      "graph_id": "prm",
+      "systems": [],
       "arxiv": "2305.20050v1",
       "venue": "ICLR 2024",
       "reference_score": null
     },
     {
       "file": "Ouyang et al. — RLHF (NeurIPS 2022).pdf",
+      "title": "Training language models to follow instructions with human feedback",
+      "graph_id": "instructgpt",
+      "systems": [
+        "InstructGPT"
+      ],
       "arxiv": "2203.02155",
       "venue": "NeurIPS 2022",
       "reference_score": null
     },
     {
       "file": "Pan et al. — SWE-Gym (2024).pdf",
+      "title": "Training Software Engineering Agents and Verifiers with SWE-Gym",
+      "graph_id": "swe-gym",
+      "systems": [
+        "SWE-Gym"
+      ],
       "arxiv": "2412.21139v2",
       "venue": "2024",
       "reference_score": null
     },
     {
       "file": "Shao et al. — GRPO : DeepSeekMath (2024).pdf",
+      "title": "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models",
+      "graph_id": "deepseekmath",
+      "systems": [
+        "DeepSeekMath",
+        "GRPO"
+      ],
       "arxiv": "2402.03300v3",
       "venue": "2024",
       "reference_score": null
     },
     {
       "file": "11_SWE-bench_ICLR2024.pdf",
+      "title": "SWE-bench: Can Language Models Resolve Real-World GitHub Issues?",
+      "graph_id": "swe-bench",
+      "systems": [],
       "arxiv": "2310.06770v3",
       "venue": "ICLR 2024",
       "reference_score": null
     },
     {
       "file": "12_OpenHands_ICLR2025.pdf",
+      "title": "OpenHands: An Open Platform for AI Software Developers as Generalist Agents",
+      "graph_id": "openhands",
+      "systems": [
+        "OpenHands",
+        "OpenDevin"
+      ],
       "arxiv": "2407.16741v3",
       "venue": "ICLR 2025",
       "reference_score": null
     },
     {
       "file": "13_ReAct_ICLR2023.pdf",
+      "title": "ReAct: Synergizing Reasoning and Acting in Language Models",
+      "graph_id": "react",
+      "systems": [
+        "ReAct"
+      ],
       "arxiv": "2210.03629v3",
       "venue": "ICLR 2023",
       "reference_score": null
     },
     {
       "file": "14_Toolformer_NeurIPS2023.pdf",
+      "title": "Toolformer: Language Models Can Teach Themselves to Use Tools",
+      "graph_id": "toolformer",
+      "systems": [
+        "Toolformer"
+      ],
       "arxiv": "2302.04761v1",
       "venue": "NeurIPS 2023",
       "reference_score": null
     },
     {
       "file": "15_ToolLLM_ICLR2024.pdf",
+      "title": "ToolLLM: Facilitating Large Language Models to Master 16000+ Real-world APIs",
+      "graph_id": "toolllm",
+      "systems": [
+        "ToolLLM",
+        "ToolLLaMA"
+      ],
       "arxiv": "2307.16789v2",
       "venue": "ICLR 2024",
       "reference_score": null
     },
     {
       "file": "16_DPO_NeurIPS2023.pdf",
+      "title": "Direct Preference Optimization: Your Language Model is Secretly a Reward Model",
+      "graph_id": "dpo",
+      "systems": [
+        "DPO"
+      ],
       "arxiv": "2305.18290v3",
       "venue": "NeurIPS 2023",
       "reference_score": null
     },
     {
       "file": "17_LIMA_NeurIPS2023.pdf",
+      "title": "LIMA: Less Is More for Alignment",
+      "graph_id": "lima",
+      "systems": [
+        "LIMA"
+      ],
       "arxiv": "2305.11206v1",
       "venue": "NeurIPS 2023",
       "reference_score": null
     },
     {
       "file": "18_TreeOfThoughts_NeurIPS2023.pdf",
+      "title": "Tree of Thoughts: Deliberate Problem Solving with Large Language Models",
+      "graph_id": "tree-of-thoughts",
+      "systems": [
+        "Tree of Thoughts",
+        "ToT"
+      ],
       "arxiv": "2305.10601v2",
       "venue": "NeurIPS 2023",
       "reference_score": null
     },
     {
       "file": "19_SelfRefine_NeurIPS2023.pdf",
+      "title": "Self-Refine: Iterative Refinement with Self-Feedback",
+      "graph_id": "self-refine",
+      "systems": [
+        "Self-Refine",
+        "SELF-REFINE"
+      ],
       "arxiv": "2303.17651v2",
       "venue": "NeurIPS 2023",
       "reference_score": null
     },
     {
       "file": "20_LiveCodeBench_ICLR2025.pdf",
+      "title": "LiveCodeBench: Holistic and Contamination Free Evaluation of Large Language Models for Code",
+      "graph_id": "livecodebench",
+      "systems": [],
       "arxiv": "2403.07974v2",
       "venue": "ICLR 2025",
       "reference_score": null

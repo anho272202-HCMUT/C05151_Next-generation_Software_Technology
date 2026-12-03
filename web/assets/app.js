@@ -119,7 +119,13 @@
       case "node_end": {
         if (ag === "ingest") return `Đã đọc <b>${e.pages}</b> trang → <b>${e.sentences}</b> câu, <b>${e.chunks}</b> đoạn chỉ mục. Guardrail cảnh báo: ${e.flags}.`;
         if (ag === "summarizer") return "Paper card đã sẵn sàng (xem khung “Paper card và kế hoạch”).";
-        if (ag === "orchestrator") return `Kế hoạch đã xong cho 5 trục. Tra đồ thị: ${e.graph_lookup ? "có dữ liệu" : "không có"} · lessons dùng: ${e.lessons ?? 0}.`;
+        if (ag === "orchestrator") {
+          const paper = (player.run?.events[0]?.paper || "").replace(/\.pdf$/, "");
+          const facts = e.graph_facts ? `<details><summary>Đồ thị tri thức trả về ${e.graph_facts.split("\n").length} dòng (bấm để xem)</summary><pre class="g-facts">${esc(e.graph_facts)}</pre></details>`
+            : e.graph_lookup ? "" : " Lúc chạy lượt này, bài chưa có trong đồ thị nên critic không nhận được bài liên quan.";
+          return `Kế hoạch đã xong cho 5 trục. Tra đồ thị: <b>${e.graph_lookup ? "có dữ liệu" : "không có"}</b> · lessons dùng: ${e.lessons ?? 0}.${facts}
+            <div><button class="btn small-btn" data-graph-paper="${esc(paper)}">Xem bài này trong đồ thị tri thức</button></div>`;
+        }
         if (ag.startsWith("critic:")) return `Critic ${esc(Arch.AXIS_LABEL[ag.slice(7)])} đã gom ${e.evidence} câu bằng chứng (≈${e.evidence_tokens} token, bộ nhớ ngắn hạn).`;
         if (ag === "evaluator") return `Evaluator xong vòng ${e.round}: nhận ${e.accepted}, sẽ thử lại: ${e.retry?.length ? e.retry.join(", ") : "không"}.`;
         if (ag === "synthesizer") return `Tổng hợp xong: <b>${e.accepted}/5</b> critique được chấp nhận sau ${e.rounds} vòng.`;
@@ -313,6 +319,10 @@
     $("#btn-back").addEventListener("click", () => { pause(); renderAt(player.idx - 1); });
     $("#btn-restart").addEventListener("click", () => { pause(); renderAt(-1); });
     $("#scrub").addEventListener("input", e => { pause(); renderAt(Number(e.target.value)); });
+    $("#narration").addEventListener("click", e => {
+      const b = e.target.closest("[data-graph-paper]");
+      if (b) { pause(); graphForPaper(b.dataset.graphPaper); }
+    });
     $("#event-log").addEventListener("click", e => { const li = e.target.closest("li"); if (li) { pause(); renderAt(Number(li.dataset.i)); } });
     $("#model-name").textContent = data.system?.model || "qwen2.5:3b";
     const first = idx.find(r => r.mode === "full") || idx[0];
@@ -350,53 +360,276 @@
 
   // ------------------------------------------------------------------ knowledge graph
   let cy = null;
-  const EDGE_COLORS = {CITES: "#888780", USES_BENCHMARK: "#1D9E75", COMPARES_WITH: "#378ADD", CONTRADICTS: "#E24B4A"};
+  const EDGE_COLORS = {CONTRADICTS: "#E24B4A", COMPARES_WITH: "#378ADD", CITES: "#888780", INTRODUCES: "#BA7517",
+                       USES_BENCHMARK: "#1D9E75"};
+  const REL_PRIORITY = {CONTRADICTS: 0, COMPARES_WITH: 1, CITES: 2, INTRODUCES: 3, USES_BENCHMARK: 3};  // graph_store.py
+  const GRAPH_CAP = 20;  // graph_store.MAX_NODES
+  const REL_VI = {
+    CONTRADICTS: {name: "Mâu thuẫn / phản bác", out: "phản bác", in: "bị phản bác bởi",
+      how: "Nhóm đọc bài và xác nhận thủ công (eval/graph_curated.json). Cạnh do LLM đề xuất luôn được đánh dấu là chưa kiểm chứng.",
+      why: "Critic biết đã có bài nghi ngờ kết quả hoặc thiết kế của bài này, nên kiểm tra kỹ đúng điểm bị nghi ngờ."},
+    COMPARES_WITH: {name: "So sánh với", out: "so sánh với", in: "được so sánh bởi",
+      how: "Tên hệ thống của bài B nằm trong một câu có từ so sánh (outperform, compared, baseline, %…) ở thân bài A. Câu đó được giữ làm bằng chứng.",
+      why: "Critic trục Công bằng hỏi: hai bên có cùng ngân sách, cùng model, cùng tập dữ liệu không?"},
+    CITES: {name: "Trích dẫn", out: "trích dẫn", in: "được trích dẫn bởi",
+      how: "Tiêu đề bài B nằm trong danh sách tài liệu tham khảo của bài A.",
+      why: "Cho biết bài dựa trên công trình nào. Bài liên quan được trích dẫn nhưng không được so sánh là gợi ý cho critic."},
+    INTRODUCES: {name: "Giới thiệu benchmark", out: "giới thiệu", in: "được giới thiệu bởi",
+      how: "Bài này là bài đề xuất ra benchmark đó (danh sách BENCH_OWNERS trong graph_builder.py).",
+      why: "Với bài benchmark, critic trục Độ tin cậy dữ liệu tập trung vào chất lượng nhãn, độ phủ và rò rỉ dữ liệu."},
+    USES_BENCHMARK: {name: "Dùng benchmark", out: "dùng", in: "được dùng bởi",
+      how: "Tên benchmark xuất hiện từ 3 lần trở lên trong thân bài.",
+      why: "Các bài cùng benchmark là đối thủ trực tiếp: critic xem bài có so với họ không, có dùng cùng phiên bản không."},
+  };
+  const gsim = {node: null, steps: [], idx: -1, timer: null};
+  const gnodes = () => data.graph?.nodes || [];
+  const gnode = id => gnodes().find(n => n.id === id);
+  const glabel = n => n ? (n.label || (n.type === "paper" ? n.aliases?.[0] : null) || n.title || n.id) : "";
+  const slug = t => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+  function resolveNode(text) {  // mirrors JsonGraphStore.resolve
+    const needle = String(text || "").toLowerCase().trim();
+    if (!needle) return null;
+    const hit = gnodes().find(n => [n.id, n.title || "", ...(n.aliases || [])].some(x =>
+      needle === x.toLowerCase() || (needle.length > 4 && x.toLowerCase().includes(needle))));
+    return hit ? hit.id : null;
+  }
+
+  function neighbours(id) {  // mirrors JsonGraphStore.neighbors, without the cap
+    const out = [], edges = data.graph.edges;
+    for (const [e, dir] of [...edges.filter(e => e.source === id).map(e => [e, "out"]),
+                            ...edges.filter(e => e.target === id).map(e => [e, "in"])]) {  // out-edges first, as in Python
+      const other = gnode(dir === "out" ? e.target : e.source);
+      out.push({relation: e.type, direction: dir, node: other.id, title: other.title || other.id, label: glabel(other),
+                venue: other.venue, year: other.year, note: e.note || "", verified: e.verified !== false, evidence: e.evidence || []});
+    }
+    return out.sort((a, b) => (REL_PRIORITY[a.relation] ?? 9) - (REL_PRIORITY[b.relation] ?? 9));
+  }
+
+  function factsText(id) {  // mirrors agents._graph_facts: the text the critics receive
+    const lines = [], p = gnode(id)?.ref_profile;
+    if (p) lines.push(`SOURCES OF THIS PAPER: ${p.total} references, ${p.peer_reviewed} peer-reviewed, ${p.preprint} preprints, ` +
+                      `${p.web} web/software links (median year ${p.median_year})`);
+    for (const n of neighbours(id).slice(0, GRAPH_CAP)) {
+      const meta = [n.venue, n.year].filter(Boolean).join(", ");
+      lines.push(`${n.relation}${n.verified ? "" : " (unverified proposal)"} (${n.direction}): ${n.title}` +
+                 (meta ? ` [${meta}]` : "") + (n.note ? ` — ${n.note}` : ""));
+    }
+    return lines.join("\n");
+  }
+
+  function runFor(id) {  // the most recent scored run of this paper, if any
+    const n = gnode(id);
+    if (!n) return null;
+    const keys = new Set([n.id, ...(n.aliases || [])].map(slug));
+    const runs = (data.index || []).filter(r => r.mode === "full" && keys.has(r.paper));
+    return runs.find(r => r.paper_score != null) || runs[0] || null;
+  }
+
+  function openRun(runId) {
+    showTab("demo");
+    $("#run-select").value = runId;
+    loadRun(runId);
+  }
+
   function renderGraph() {
     if (cy || !data.graph || !window.cytoscape) {
       if (!data.graph) $("#graph-info").innerHTML = "<p class='muted'>Chưa có đồ thị (chạy graph_builder rồi export).</p>";
       return;
     }
-    const nodes = data.graph.nodes.map(n => ({data: {...n, label: n.type === "paper" ? (n.aliases?.[0] || n.id) : n.title}}));
-    const edges = data.graph.edges.map((e, i) => ({data: {id: "e" + i, source: e.source, target: e.target, type: e.type, note: e.note || "",
-                                                          verified: e.verified !== false}}));
+    const deg = {};
+    data.graph.edges.forEach(e => { deg[e.source] = (deg[e.source] || 0) + 1; deg[e.target] = (deg[e.target] || 0) + 1; });
+    const nodes = data.graph.nodes.map(n => ({data: {id: n.id, type: n.type, label: glabel(n), deg: deg[n.id] || 0}}));
+    const edges = data.graph.edges.map((e, i) => ({data: {id: "e" + i, source: e.source, target: e.target, type: e.type}}));
     const textColor = getComputedStyle(document.documentElement).getPropertyValue("--text").trim() || "#23221f";
     cy = cytoscape({
-      container: $("#cy"), elements: [...nodes, ...edges], wheelSensitivity: 0.2,
-      // Papers on the inner ring, benchmarks on the outer ring: stable and readable for a small graph.
-      layout: {name: "concentric", concentric: n => (n.data("type") === "paper" ? 2 : 1), levelWidth: () => 1,
-               minNodeSpacing: 55, padding: 30, animate: false},
-      minZoom: 0.4, maxZoom: 2.5,
+      container: $("#cy"), elements: [...nodes, ...edges], wheelSensitivity: 0.2, minZoom: 0.3, maxZoom: 1.8,
+      layout: {name: "cose", animate: false, randomize: false, nodeRepulsion: () => 9000, idealEdgeLength: () => 90,
+               nodeOverlap: 12, gravity: 0.25, numIter: 1500, padding: 20},
       style: [
-        {selector: "node", style: {label: "data(label)", "font-size": 12, color: textColor, "text-valign": "bottom",
-                                   "text-margin-y": 5, "text-outline-width": 0}},
-        {selector: "node[type='paper']", style: {"background-color": "#7F77DD", width: 22, height: 22, "font-weight": 600}},
-        {selector: "node[type='benchmark']", style: {"background-color": "#5DCAA5", shape: "diamond", width: 13, height: 13,
-                                                     "font-size": 10}},
-        {selector: "edge", style: {width: 1.6, "curve-style": "bezier", "target-arrow-shape": "triangle", "arrow-scale": 0.8,
-                                   "line-color": e => EDGE_COLORS[e.data("type")], "target-arrow-color": e => EDGE_COLORS[e.data("type")]}},
-        {selector: "edge[type='CONTRADICTS']", style: {width: 3}},
+        {selector: "node", style: {label: "data(label)", "font-size": 11, color: textColor, "text-valign": "bottom",
+                                   "text-margin-y": 4, "transition-property": "opacity", "transition-duration": "0.3s"}},
+        {selector: "node[type='paper']", style: {"background-color": "#7F77DD", "font-weight": 600,
+          width: "mapData(deg, 0, 25, 16, 40)", height: "mapData(deg, 0, 25, 16, 40)"}},
+        {selector: "node[type='benchmark']", style: {"background-color": "#5DCAA5", shape: "diamond", width: 12, height: 12,
+                                                     "font-size": 9}},
+        {selector: "edge", style: {width: 1.3, "curve-style": "bezier", "target-arrow-shape": "triangle", "arrow-scale": 0.7,
+          opacity: 0.55, "line-color": e => EDGE_COLORS[e.data("type")], "target-arrow-color": e => EDGE_COLORS[e.data("type")],
+          "transition-property": "opacity, width", "transition-duration": "0.3s"}},
+        {selector: "edge[type='CONTRADICTS']", style: {width: 3, opacity: 0.9}},
+        {selector: ".faded", style: {opacity: 0.08}},
+        {selector: "node.lit", style: {opacity: 1}},
+        {selector: "edge.lit", style: {opacity: 1, width: 3}},
+        {selector: "node.focus", style: {"border-width": 4, "border-color": "#D85A30", opacity: 1}},
         {selector: ".hidden", style: {display: "none"}},
-        {selector: ":selected", style: {"border-width": 3, "border-color": "#D85A30"}},
       ],
     });
+    const counts = {};
+    data.graph.edges.forEach(e => { counts[e.type] = (counts[e.type] || 0) + 1; });
     $("#graph-filters").innerHTML = Object.entries(EDGE_COLORS).map(([t, c]) =>
-      `<label><input type="checkbox" data-type="${t}" checked><i class="sw" style="background:${c}"></i>${t}</label>`).join("");
-    $("#graph-filters").addEventListener("change", e => {
-      const t = e.target.dataset.type;
-      cy.edges(`[type='${t}']`).toggleClass("hidden", !e.target.checked);
-    });
+      `<label><input type="checkbox" data-type="${t}" checked><i class="sw" style="background:${c}"></i>${REL_VI[t].name} (${counts[t] || 0})</label>`).join("");
+    $("#graph-filters").addEventListener("change", e => cy.edges(`[type='${e.target.dataset.type}']`).toggleClass("hidden", !e.target.checked));
+    const papers = gnodes().filter(n => n.type === "paper"), benches = gnodes().filter(n => n.type === "benchmark");
+    $("#g-count").textContent = `${papers.length} bài báo và ${benches.length} benchmark, ${data.graph.edges.length} cạnh`;
+    const sel = $("#g-paper");
+    sel.innerHTML = papers.slice().sort((a, b) => glabel(a).localeCompare(glabel(b)))
+      .map(n => `<option value="${n.id}">${esc(glabel(n))}${n.year ? " (" + n.year + ")" : ""}</option>`).join("");
+    sel.value = papers.some(n => n.id === "agentless") ? "agentless" : papers[0]?.id;
+    $("#g-play").addEventListener("click", () => gsim.timer ? gStop() : gSimulate(sel.value));
+    $("#g-next").addEventListener("click", () => { gStop(); if (gsim.node !== sel.value) gPrepare(sel.value); gGo(gsim.idx + 1); });
+    $("#g-prev").addEventListener("click", () => { gStop(); gGo(gsim.idx - 1); });
+    $("#g-reset").addEventListener("click", gReset);
+    sel.addEventListener("change", () => { gStop(); gReset(); showNode(sel.value); });
     cy.on("tap", "node", ev => {
-      const d = ev.target.data();
-      const nb = ev.target.connectedEdges().map(e => {
-        const out = e.data("source") === d.id, other = cy.getElementById(out ? e.data("target") : e.data("source")).data();
-        return `<li><span class="rel" style="color:${EDGE_COLORS[e.data("type")]}">${e.data("type")}</span> ${out ? "→" : "←"} ${esc(other.label)}${e.data("note") ? `<div class="muted small">${esc(e.data("note"))}</div>` : ""}</li>`;
-      }).join("");
-      const p = d.ref_profile;
+      gStop();
+      const id = ev.target.id();
+      if (gnode(id).type === "paper") sel.value = id;
+      showNode(id);
+    });
+    $("#graph-info").addEventListener("click", e => {
+      const b = e.target.closest("[data-sim],[data-run]");
+      if (!b) return;
+      if (b.dataset.sim) { sel.value = b.dataset.sim; gSimulate(b.dataset.sim); }
+      else openRun(b.dataset.run);
+    });
+    $("#g-prompt").addEventListener("click", e => { const b = e.target.closest("[data-run]"); if (b) openRun(b.dataset.run); });
+    renderLegend(counts);
+  }
+
+  function renderLegend(counts) {
+    $("#g-legend").innerHTML = Object.keys(EDGE_COLORS).map(t => {
+      const r = REL_VI[t], ex = data.graph.edges.find(e => e.type === t && (e.evidence || e.note)) || data.graph.edges.find(e => e.type === t);
+      const exText = ex ? `<p class="ex"><b>Ví dụ:</b> ${esc(glabel(gnode(ex.source)))} <i>${r.out}</i> ${esc(glabel(gnode(ex.target)))}` +
+        (ex.evidence?.[0] ? `<br><span class="muted">“${esc(ex.evidence[0].slice(0, 200))}”</span>` : ex.note && t === "CONTRADICTS" ? `<br><span class="muted">${esc(ex.note)}</span>` : "") + "</p>" : "";
+      return `<div class="card"><b><i class="sw" style="background:${EDGE_COLORS[t]}"></i>${r.name}</b>
+        <div class="muted small"><code>${t}</code> · ${counts[t] || 0} cạnh</div><p><b>Cách tìm:</b> ${r.how}</p><p><b>Critic dùng để:</b> ${r.why}</p>${exText}</div>`;
+    }).join("");
+  }
+
+  function showNode(id) {
+    const n = gnode(id);
+    if (!n) return;
+    const nb = neighbours(id), groups = {};
+    nb.forEach(x => (groups[x.relation + ":" + x.direction] ||= []).push(x));
+    const list = Object.entries(groups).map(([k, xs]) => {
+      const [rel, dir] = k.split(":");
+      return `<div class="g-group"><b style="color:${EDGE_COLORS[rel]}">${REL_VI[rel][dir]}</b> (${xs.length})<ul class="nb">${xs.map(x =>
+        `<li>${esc(x.label)}${x.year ? ` <span class="muted small">${x.year}</span>` : ""}${!x.verified ? ' <span class="bad small">chưa kiểm chứng</span>' : ""}` +
+        (rel === "CONTRADICTS" && x.note ? `<div class="muted small">${esc(x.note)}</div>` : "") +
+        (x.evidence[0] ? `<details><summary class="small">câu làm bằng chứng</summary><div class="muted small">“${esc(x.evidence[0])}”</div></details>` : "") +
+        "</li>").join("")}</ul></div>`;
+    }).join("");
+    if (n.type === "benchmark") {
+      $("#graph-info").innerHTML = `<h3>Benchmark: ${esc(n.title)}</h3><p class="muted small">Benchmark không phải bài báo: nó nối các bài cùng dùng nó,
+        nên Orchestrator biết bài nào là đối thủ trực tiếp.</p>${list}`;
+    } else {
+      const p = n.ref_profile, run = runFor(id);
       const bar = p ? `<div class="refbar">${[["peer_reviewed", "#534AB7"], ["preprint", "#EF9F27"], ["web", "#1D9E75"], ["other", "#B4B2A9"]]
         .map(([k, c]) => `<span style="flex:${p[k]};background:${c}" title="${k}: ${p[k]}"></span>`).join("")}</div>
-        <div class="muted small">${p.total} tài liệu tham khảo · ${p.peer_reviewed} peer-reviewed (tím) · ${p.preprint} preprint (cam) · ${p.web} web (xanh) · ${p.other} khác · năm trung vị ${p.median_year}</div>` : "";
-      $("#graph-info").innerHTML = `<h3>${esc(d.title)}</h3>${d.venue ? `<p><b>${esc(d.venue)}</b> · ${d.year || ""}</p>` : ""}${bar}<ul class="nb">${nb}</ul>`;
+        <div class="muted small">Nguồn trích dẫn: ${p.total} tài liệu · ${p.peer_reviewed} đã qua bình duyệt (tím) · ${p.preprint} preprint (cam) · ${p.web} web (xanh) · ${p.other} khác · năm trung vị ${p.median_year}</div>` : "";
+      $("#graph-info").innerHTML = `<h3>${esc(glabel(n))}</h3><p class="small">${esc(n.title)}</p>
+        <p><b>${esc(n.venue || "")}</b>${n.year ? " · " + n.year : ""}${n.arxiv ? ` · <a href="https://arxiv.org/abs/${esc(n.arxiv)}" target="_blank" rel="noopener">arXiv</a>` : ""}</p>${bar}
+        <p class="g-actions"><button class="btn primary" data-sim="${n.id}">▶ Mô phỏng tra cứu bài này</button>
+        ${run ? `<button class="btn" data-run="${run.run_id}">Xem lượt chấm${run.paper_score != null ? " (" + run.paper_score + "/10)" : ""}</button>` : ""}</p>
+        <p class="muted small">${nb.length} liên kết${nb.length > GRAPH_CAP ? `; Orchestrator chỉ nhận ${GRAPH_CAP} liên kết đầu theo thứ tự ưu tiên` : ""}.</p>${list}`;
+    }
+    cy.elements().removeClass("faded lit focus");
+    const el = cy.getElementById(id);
+    cy.elements().addClass("faded");
+    el.closedNeighborhood().removeClass("faded").addClass("lit");
+    el.addClass("focus");
+  }
+
+  function gPrepare(id) {
+    const n = gnode(id), nb = neighbours(id), sent = nb.slice(0, GRAPH_CAP);
+    const stem = (n.aliases || []).find(a => /[_ ]/.test(a)) || n.id;
+    const steps = [{edges: [], narr: `<b>Bước 1.</b> Khi chấm bài <b>${esc(glabel(n))}</b>, Orchestrator gọi MCP tool <code>graph_query(paper="${esc(stem)}")</code>.
+      Gateway kiểm tra quyền (Orchestrator được phép, tool chỉ đọc), rồi tool tìm node của bài theo tên file, tiêu đề hoặc tên hệ thống.
+      Tìm thấy node <code>${esc(n.id)}</code> với <b>${nb.length}</b> liên kết.`}];
+    const groups = [];
+    sent.forEach(x => {
+      const k = x.relation + ":" + x.direction;
+      let g = groups.find(g => g.k === k);
+      if (!g) groups.push(g = {k, rel: x.relation, dir: x.direction, xs: []});
+      g.xs.push(x);
     });
+    groups.forEach(g => {
+      const r = REL_VI[g.rel], names = g.xs.map(x => `<b>${esc(x.label)}</b>`).join(", ");
+      const first = g.xs.find(x => x.evidence[0] || (g.rel === "CONTRADICTS" && x.note));
+      const quote = first ? `<div class="muted small g-quote">${g.rel === "CONTRADICTS" ? esc(first.note) : "“" + esc(first.evidence[0].slice(0, 260)) + "”"}</div>` : "";
+      steps.push({edges: g.xs.map(x => [x.node, g.rel]), narr: `<b>Bước ${steps.length + 1}. <span style="color:${EDGE_COLORS[g.rel]}">${r.name}</span>:</b>
+        bài này ${r[g.dir]} ${g.xs.length} ${gnode(g.xs[0].node).type === "benchmark" ? "benchmark" : "bài"}: ${names}.${quote}
+        <div class="small"><b>Critic dùng để:</b> ${r.why}</div>`});
+    });
+    steps.push({edges: sent.map(x => [x.node, x.relation]), final: true, narr: `<b>Bước ${steps.length + 1}.</b> Orchestrator ghép kết quả thành văn bản
+      (khung bên dưới đồ thị) và chép nguyên văn vào prompt của cả 5 critic, mục <code>RELATED PAPERS (knowledge graph)</code>, đặt trong thẻ
+      <code>&lt;untrusted&gt;</code> để guardrail coi đó là dữ liệu chứ không phải lệnh.` +
+      (nb.length > GRAPH_CAP ? ` Có ${nb.length} liên kết nhưng chỉ gửi ${GRAPH_CAP}; mâu thuẫn và so sánh được giữ trước, phần bị cắt là trích dẫn hoặc benchmark.` : "") +
+      (nb.length ? "" : " Bài này không có liên kết nào nên critic không nhận được gì từ đồ thị.")});
+    Object.assign(gsim, {node: id, steps, idx: -1});
+  }
+
+  function gGo(i) {
+    if (!gsim.steps.length) return;
+    gsim.idx = Math.max(0, Math.min(i, gsim.steps.length - 1));
+    const step = gsim.steps[gsim.idx], id = gsim.node, center = cy.getElementById(id);
+    cy.elements().removeClass("lit focus").addClass("faded");
+    center.removeClass("faded").addClass("focus");
+    const shown = gsim.steps.slice(1, gsim.idx + 1).flatMap(s => s.edges);
+    shown.forEach(([other, rel]) => {
+      cy.getElementById(other).removeClass("faded").addClass("lit");
+      center.connectedEdges(`[type='${rel}']`).filter(e => e.source().id() === other || e.target().id() === other)
+        .removeClass("faded").addClass("lit");
+    });
+    cy.animate({fit: {eles: center.union(cy.elements(".lit")), padding: 60}, duration: 400});
+    $("#g-narration").innerHTML = step.narr;
+    $("#g-step-label").textContent = `Bước ${gsim.idx + 1} / ${gsim.steps.length}`;
+    const box = $("#g-prompt");
+    if (step.final) {
+      const run = runFor(id);
+      box.innerHTML = `<div class="panel-title">Văn bản critic nhận được (giống hệt hàm _graph_facts trong agents.py)</div>
+        <pre class="g-facts">${esc(factsText(id) || "(trống)")}</pre>` +
+        (run ? `<p><button class="btn" data-run="${run.run_id}">Xem lượt chấm thật của bài này</button>
+          <span class="muted small">Lượt chấm đã ghi lại trước khi bài này được thêm vào đồ thị thì Orchestrator chưa nhận được đoạn văn bản trên.</span></p>` : "");
+      box.classList.remove("hidden");
+    } else box.classList.add("hidden");
+  }
+
+  function gSimulate(id) {
+    gStop();
+    showNode(id);
+    gPrepare(id);
+    gGo(0);
+    $("#g-play").textContent = "⏸ Dừng";
+    gsim.timer = setInterval(() => {
+      if (gsim.idx >= gsim.steps.length - 1) return gStop();
+      gGo(gsim.idx + 1);
+    }, 3800);
+    $(".g-sim").scrollIntoView({behavior: "smooth", block: "start"});
+  }
+
+  function gStop() {
+    clearInterval(gsim.timer);
+    gsim.timer = null;
+    $("#g-play").textContent = "▶ Mô phỏng";
+  }
+
+  function gReset() {
+    gStop();
+    cy.elements().removeClass("faded lit focus");
+    cy.animate({fit: {eles: cy.elements(), padding: 20}, duration: 300});
+    $("#g-prompt").classList.add("hidden");
+    $("#g-step-label").textContent = "";
+    gsim.idx = -1;
+  }
+
+  // Called from the trace player: open this tab on the paper of the run being replayed.
+  function graphForPaper(text) {
+    showTab("graph");
+    const id = resolveNode(text);
+    if (!id) { $("#g-narration").innerHTML = `Bài <b>${esc(text)}</b> chưa có trong đồ thị.`; return; }
+    $("#g-paper").value = id;
+    gSimulate(id);
   }
 
   // ------------------------------------------------------------------ results

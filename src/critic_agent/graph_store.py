@@ -12,8 +12,16 @@ from typing import Protocol
 
 import networkx as nx
 
+from .config import PROJECT_ROOT
+
 MAX_NODES = 20
-RELATION_PRIORITY = {"CONTRADICTS": 0, "COMPARES_WITH": 1, "CITES": 2, "USES_BENCHMARK": 3}
+RELATION_PRIORITY = {"CONTRADICTS": 0, "COMPARES_WITH": 1, "CITES": 2, "INTRODUCES": 3, "USES_BENCHMARK": 3}
+PUBLISHED_GRAPH = PROJECT_ROOT / "web" / "data" / "graph.json"  # same node-link format, without abstracts
+
+
+def graph_file(built: Path) -> Path:
+    """The locally built graph, else the published copy (a fresh clone or Colab has no runs/ folder)."""
+    return built if built.exists() else PUBLISHED_GRAPH
 
 
 class GraphStore(Protocol):

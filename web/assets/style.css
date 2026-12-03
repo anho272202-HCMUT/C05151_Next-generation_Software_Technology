@@ -160,3 +160,17 @@ svg .band-caption { font-size: 11px; fill: var(--muted, #888); letter-spacing: .
 .paper-score .dims { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
 .paper-score ul { margin: 4px 0; padding-left: 18px; }
 @media (max-width: 560px) { .paper-score { flex-direction: column; gap: 8px; } }
+
+/* knowledge graph tab */
+.g-why .card { position: relative; padding-left: 52px; }
+.g-why .card p { margin: 6px 0 0; font-size: 13.5px; }
+.g-step { position: absolute; left: 14px; top: 14px; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff;
+          display: grid; place-items: center; font-weight: 650; font-size: 14px; }
+.g-sim { margin-top: 14px; } .g-sim .narration { min-height: 84px; }
+.g-quote { margin: 6px 0; padding-left: 8px; border-left: 3px solid var(--border); }
+.g-facts { white-space: pre-wrap; word-break: break-word; font-size: 12.5px; background: var(--code); border-radius: 8px; padding: 10px; margin: 6px 0; max-height: 320px; overflow: auto; }
+.g-group { margin-top: 8px; } .g-group ul { margin: 4px 0 0; padding-left: 18px; } .g-group li { margin-bottom: 3px; }
+.g-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+#g-legend .card p { margin: 6px 0; font-size: 13.5px; } #g-legend .sw, #graph-filters .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.small-btn { padding: 3px 10px; font-size: 13px; margin-top: 6px; }
+.g-sim { scroll-margin-top: 80px; }
